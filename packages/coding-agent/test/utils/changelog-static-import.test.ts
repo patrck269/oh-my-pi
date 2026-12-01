@@ -93,7 +93,7 @@ describe("changelog static import resources", () => {
 								autoloadBunfig: false,
 								autoloadDotenv: false,
 								autoloadTsconfig: false,
-								autoloadPackageJson: false,
+								autoloadPackageJson: true,
 							},
 						}
 					: { outdir: bundleDir, target: "bun" as const }),

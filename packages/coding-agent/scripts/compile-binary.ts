@@ -103,7 +103,10 @@ export async function compileCodingAgent(options: CodingAgentCompileOptions): Pr
 				autoloadBunfig: false,
 				autoloadDotenv: false,
 				autoloadTsconfig: false,
-				autoloadPackageJson: false,
+				// Bun's resolver reads no package.json at all when this is off, so bare
+				// imports from disk (eval cells, plugins) resolve only packages with a
+				// root index.js; `main` and `exports` are ignored.
+				autoloadPackageJson: true,
 			},
 			throw: false,
 		});

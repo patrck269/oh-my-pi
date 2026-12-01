@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Eval JS cells in the compiled binary can import packages from a project's `node_modules`, including workspace packages such as `@oh-my-pi/pi-utils`; Bun's resolver previously skipped every `package.json`, so only packages with a root `index.js` loaded and the rest failed with "Cannot find package"
+
 ## [19.7.0] - 2026-12-15
 
 ### Breaking Changes
