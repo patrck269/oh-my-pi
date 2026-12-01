@@ -143,7 +143,7 @@ describe("changelog static import resources", () => {
 					autoloadBunfig: false,
 					autoloadDotenv: false,
 					autoloadTsconfig: false,
-					autoloadPackageJson: false,
+					autoloadPackageJson: true,
 				},
 			});
 			expect(buildOutput.success, buildOutput.logs.map(log => log.message).join("\n")).toBe(true);
