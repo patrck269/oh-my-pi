@@ -2785,7 +2785,6 @@ export class AcpAgent implements Agent {
 			session.setPlanModeState({
 				enabled: true,
 				planFilePath,
-				workflow: previous?.workflow ?? "parallel",
 				reentry: previous !== undefined,
 			});
 			// Mirror `InteractiveMode.#enterPlanMode`: register the plan-proposal

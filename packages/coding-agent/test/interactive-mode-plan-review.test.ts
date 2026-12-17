@@ -1033,7 +1033,7 @@ describe("InteractiveMode plan review rendering", () => {
 		await planReady("# Old\n\nold body", oldPlan);
 		await writePlan("# New\n\nnew body", newPlan);
 		// State still points at the previously reviewed (older) plan.
-		session.setPlanModeState({ enabled: true, planFilePath: oldPlan, workflow: "parallel", reentry: true });
+		session.setPlanModeState({ enabled: true, planFilePath: oldPlan, reentry: true });
 		scriptReviews(dialog => {
 			dialog.onFeedbackChange?.("Refinement feedback:\n- add more detail\n");
 			return "refine";

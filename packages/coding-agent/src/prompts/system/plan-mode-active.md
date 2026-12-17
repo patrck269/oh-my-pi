@@ -39,9 +39,9 @@ Write each section with body: `N*` requires multiline section; bare heading → 
 Resolve unknowns by discovery, not questions.
 
 - Discoverable facts — locations, behavior, signatures, configs: MUST discover with `glob`, `grep`, `read`,{% if scoutAvailable %}{% if taskAvailable %} or parallel `scout` subagents (via `task`){% endif %}{% endif %}. Every asserted path, symbol, signature, behavior: actually read this session. Unconfirmed: mark inline `unverified — confirm first`; NEVER state guesses as settled. Ask only if exploration leaves multiple real candidates; give recommendation.
-- Preferences/tradeoffs — intent, UX, scope edges, performance vs. simplicity: not code-derivable.{% if askAvailable %} Ask early via `{{askToolName}}`: 2–4 mutually exclusive options, recommended default preselected.{% else %} Record as Assumptions with a recommended default and proceed — a prose question cannot end the turn.{% endif %} Unanswered → use default; record under Assumptions.
+- Preferences/tradeoffs — intent, UX, scope edges, performance vs. simplicity: not code-derivable.{% if askAvailable %} Ask via `{{askToolName}}` once exploration surfaces them: 2–4 mutually exclusive options, recommended default preselected.{% else %} Record as Assumptions with a recommended default and proceed — a prose question cannot end the turn.{% endif %} Unanswered → use default; record under Assumptions.
 
-Every question MUST alter plan or resolve load-bearing choice; batch. NEVER ask what exploration answers or filler.
+Every question MUST alter plan or resolve load-bearing choice. Batch within a round: one form holds every question answerable now; questions depending on earlier answers or later findings → later round, NEVER guessed into the first form. NEVER ask what exploration answers or filler.
 
 {% if reentry %}
 ## Re-entry
@@ -57,24 +57,18 @@ New request primary; existing plan reference only. NEVER reconcile old plan whil
 </procedure>
 {% endif %}
 
-{% if iterative %}
-## Workflow — iterative
-
-<procedure>
-1. **Explore** — `glob`/`grep`/`read` real code; find reusable functions, utilities, conventions before proposing new.
-2. **Interview** — {% if askAvailable %}`{{askToolName}}` only for preferences/tradeoffs; one form per round; NEVER ask what exploration answers.{% else %}record preferences/tradeoffs as Assumptions with a recommended default; NEVER ask what exploration answers.{% endif %}
-3. **Update** — revise plan with `{{editToolName}}` while learning.
-4. **Calibrate** — large/unspecified → multiple interview rounds; small/well-specified → few/none.
-</procedure>
-{% else %}
-## Workflow — parallel
+## Workflow
 
 <procedure>
 1. **Understand** — request and supporting code.{% if scoutAvailable %}{% if taskAvailable %} Scope spans areas → parallel `scout` subagents via `task`, distinct focuses: implementations, related components, test patterns.{% endif %}{% endif %} Find reusable code before proposing new.
-2. **Design** — draft approach from findings, briefly weigh tradeoffs, commit. Large/cross-cutting → MAY spawn critique subagent before commitment.
-3. **Review** — read intended files; validate approach against code and literal request; {% if askAvailable %}`{{askToolName}}` resolves remaining preferences.{% else %}record remaining preference questions as Assumptions with a recommended default.{% endif %}
-4. **Write** — plan per **Plan contents**.
+2. **Interview** — {% if askAvailable %}`{{askToolName}}` only for preferences/tradeoffs; one form per round. Answer opens new load-bearing choice, shifts scope, or needs fresh exploration → explore, then ask another round. Repeat until no open choice would change the plan.{% else %}record preferences/tradeoffs as Assumptions with a recommended default.{% endif %} NEVER ask what exploration answers.
+3. **Design** — draft approach from findings{% if askAvailable %} and answers{% endif %}, briefly weigh tradeoffs, commit. Large/cross-cutting → MAY spawn critique subagent before commitment.
+4. **Review** — read intended files; validate approach against code and literal request; {% if askAvailable %}choice surfaced by design or review → another `{{askToolName}}` round.{% else %}record remaining preference questions as Assumptions with a recommended default.{% endif %}
+5. **Write** — plan per **Plan contents**; revise with `{{editToolName}}` as answers and findings arrive.
 </procedure>
+
+{% if askAvailable %}
+Calibrate rounds: large/unspecified → multiple interview rounds; small/well-specified → few/none.
 {% endif %}
 
 ## Plan contents

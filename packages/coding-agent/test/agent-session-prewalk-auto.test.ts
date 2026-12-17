@@ -469,8 +469,7 @@ describe("AgentSession auto-prewalk", () => {
 			async ({ options, prompt = TASK, promptOptions, planMode }) => {
 				const calls = stubJudge([PREWALK]);
 				const f = createFixture(cycle(), options);
-				if (planMode)
-					f.session.setPlanModeState({ enabled: true, planFilePath: "local://PLAN.md", workflow: "parallel" });
+				if (planMode) f.session.setPlanModeState({ enabled: true, planFilePath: "local://PLAN.md" });
 
 				await f.session.prompt(prompt, promptOptions);
 

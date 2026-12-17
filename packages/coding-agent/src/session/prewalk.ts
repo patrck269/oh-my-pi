@@ -779,7 +779,6 @@ export class PrewalkCoordinator {
 		const planModeState: PlanModeState = {
 			enabled: true,
 			planFilePath: this.#host.getPlanReferencePath() || "local://PLAN.md",
-			workflow: "parallel",
 		};
 		// PlanYolo's injected write drafts the plan file; it is not a user grant.
 		// Publish plan mode before applying the tool set: plan mode confines that

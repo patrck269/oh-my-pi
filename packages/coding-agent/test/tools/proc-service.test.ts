@@ -302,7 +302,6 @@ describe("proc:// background jobs", () => {
 			session.getPlanModeState = () => ({
 				enabled: true,
 				planFilePath: "local://PLAN.md",
-				workflow: "parallel",
 				reentry: false,
 			});
 		const write = new WriteTool(session);

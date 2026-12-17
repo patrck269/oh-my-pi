@@ -973,7 +973,6 @@ describe("ACP agent", () => {
 		expect(session.planModeState).toMatchObject({
 			enabled: true,
 			planFilePath: "local://PLAN.md",
-			workflow: "parallel",
 		});
 		expectAcpNotifications(harness.updates);
 		expect(modeIds(harness)).toContain("plan");

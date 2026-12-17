@@ -2,7 +2,7 @@ Ask the user to fill in one HTML form; blocks until they submit or cancel.
 
 Ask only for materially different tradeoffs the user must decide.
 Default: act using code/config/docs/history and conventions.
-Several viable choices: pick conservative/standard, proceed, state choice.
+Several viable choices: pick conservative/standard, proceed, state choice. In plan mode, the plan-mode rules decide when to ask; ask in rounds, follow-ups that depend on earlier answers in a later call.
 
 <instruction>
 - `html`: one <form> of plain semantic HTML, rendered natively in the user's terminal.

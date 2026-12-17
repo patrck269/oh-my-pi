@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Plan mode interviews in rounds: the agent asks what it can answer now, then follow-up `ask` forms as answers and further exploration open new load-bearing choices, until nothing open would change the plan
+
 ### Fixed
 
 - Eval JS cells in the compiled binary can import packages from a project's `node_modules`, including workspace packages such as `@oh-my-pi/pi-utils`; Bun's resolver previously skipped every `package.json`, so only packages with a root `index.js` loaded and the rest failed with "Cannot find package"

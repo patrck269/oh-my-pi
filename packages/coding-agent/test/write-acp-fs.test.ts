@@ -129,7 +129,7 @@ describe("write tool ACP fs routing", () => {
 		const write = spyOn(bridge, "writeTextFile");
 		const session = createSession(tmpDir, {
 			bridge,
-			planMode: { enabled: true, planFilePath: "local://PLAN.md", workflow: "parallel", reentry: false },
+			planMode: { enabled: true, planFilePath: "local://PLAN.md", reentry: false },
 		});
 		await new WriteTool(session).execute("write", { path: target, content: FILE_CONTENT });
 		expect(write).not.toHaveBeenCalled();

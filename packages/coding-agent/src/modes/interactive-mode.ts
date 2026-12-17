@@ -4828,7 +4828,6 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	async #enterPlanMode(options?: {
 		planFilePath?: string;
-		workflow?: "parallel" | "iterative";
 		preserveRestoredModel?: boolean;
 		previousModelState?: PlanPreModelState;
 	}): Promise<void> {
@@ -4869,7 +4868,6 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.session.setPlanModeState({
 			enabled: true,
 			planFilePath,
-			workflow: options?.workflow ?? "parallel",
 			reentry: this.#planModeHasEntered,
 		});
 		try {
