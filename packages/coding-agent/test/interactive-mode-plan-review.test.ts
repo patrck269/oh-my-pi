@@ -1251,7 +1251,7 @@ describe("InteractiveMode plan review rendering", () => {
 		mode.planModeEnabled = true;
 		mode.planModePlanFilePath = oldPlanPath;
 		// State still points at the previously reviewed (older) plan.
-		session.setPlanModeState({ enabled: true, planFilePath: oldPlanPath, workflow: "parallel", reentry: true });
+		session.setPlanModeState({ enabled: true, planFilePath: oldPlanPath, reentry: true });
 
 		const feedback = "Refinement feedback:\n- add more detail\n";
 		vi.spyOn(mode, "showPlanReview").mockImplementation(async (_plan, _title, _options, dialogOptions) => {

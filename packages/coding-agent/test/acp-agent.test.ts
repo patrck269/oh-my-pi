@@ -810,7 +810,7 @@ describe("ACP agent", () => {
 
 		const session = harness.findSession(created.sessionId)!;
 		expect(session.planModeState).toEqual(
-			expect.objectContaining({ enabled: true, planFilePath: "local://PLAN.md", workflow: "parallel" }),
+			expect.objectContaining({ enabled: true, planFilePath: "local://PLAN.md" }),
 		);
 		const modeNotifications = harness.updates.filter(
 			notification =>

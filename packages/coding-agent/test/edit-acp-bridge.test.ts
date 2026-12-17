@@ -118,7 +118,7 @@ describe("EditTool ACP write routing", () => {
 		const { bridge, spy } = makeBridge();
 		const session = createSession(tmpDir, {
 			bridge,
-			planMode: { enabled: true, planFilePath: planUrl, workflow: "parallel", reentry: false },
+			planMode: { enabled: true, planFilePath: planUrl, reentry: false },
 		});
 		const target = resolveLocalUrlToPath(planUrl, session.localProtocolOptions!);
 		await Bun.write(target, "old plan\n");

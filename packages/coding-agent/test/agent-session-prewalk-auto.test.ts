@@ -495,7 +495,7 @@ describe("AgentSession auto-prewalk", () => {
 		it("never classifies a plan-mode turn, whose plan-file write would trip the handoff", async () => {
 			const calls = stubJudge([PREWALK]);
 			const f = createFixture([done("one")], { auto: "on" });
-			f.session.setPlanModeState({ enabled: true, planFilePath: "local://PLAN.md", workflow: "parallel" });
+			f.session.setPlanModeState({ enabled: true, planFilePath: "local://PLAN.md" });
 
 			await f.session.prompt(TASK);
 

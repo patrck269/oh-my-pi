@@ -139,7 +139,7 @@ describe("write tool ACP fs routing", () => {
 		const bridgeSpy = spyOn(bridge, "writeTextFile");
 		const session = createSession(tmpDir, {
 			bridge,
-			planMode: { enabled: true, planFilePath: planPath, workflow: "parallel", reentry: false },
+			planMode: { enabled: true, planFilePath: planPath, reentry: false },
 		});
 
 		await new WriteTool(session).execute("call-plan", { path: planPath, content: planContent });
@@ -168,7 +168,7 @@ describe("write tool ACP fs routing", () => {
 		const bridgeSpy = spyOn(bridge, "writeTextFile");
 		const session = createSession(tmpDir, {
 			bridge,
-			planMode: { enabled: true, planFilePath: planPath, workflow: "parallel", reentry: false },
+			planMode: { enabled: true, planFilePath: planPath, reentry: false },
 		});
 
 		await new WriteTool(session).execute("call-bracketed", { path: bracketedScratch, content: scratchContent });
