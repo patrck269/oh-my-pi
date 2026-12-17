@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ToolCall } from "@oh-my-pi/pi-ai";
-import { ToolCallLoopGuard } from "@oh-my-pi/pi-ai/utils/tool-call-loop-guard";
+import { type RepeatedToolCallDetection, ToolCallLoopGuard } from "@oh-my-pi/pi-ai/utils/tool-call-loop-guard";
 import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
 import { assistantMessage, toolResultMessage } from "./helpers/uai2";
 
@@ -299,5 +299,157 @@ describe("ToolCallLoopGuard unresolved tool calls (issue #10876)", () => {
 			missTurn("ba"),
 		];
 		expect(turns.map(t => guard.recordTurn(t))).toEqual([null, null, null]);
+	});
+});
+
+describe("ToolCallLoopGuard multi-turn cycles", () => {
+	/** A turn calling one tool, answered with `result`. */
+	const step = (name: string, args: Record<string, unknown>, result = `${name} output`) =>
+		turn([{ name, args, result }]);
+
+	/** Eight distinct turns, as in the observed 8-turn agent loop. */
+	const periodEight = () => [
+		step("read", { path: "src/a.ts" }),
+		step("grep", { pattern: "foo", path: "src" }),
+		step("bash", { command: "bun test" }),
+		step("read", { path: "src/b.ts" }),
+		step("edit", { path: "src/a.ts", input: "x" }),
+		step("bash", { command: "git diff" }),
+		step("lsp", { action: "diagnostics", file: "src/a.ts" }),
+		step("read", { path: "src/c.ts" }),
+	];
+
+	const guardOptions = { threshold: 5, exemptTools: ["wait"], maxCyclePeriod: 8, cycleRepeats: 3 };
+
+	test("trips when an 8-turn sequence repeats three times back to back", () => {
+		const guard = new ToolCallLoopGuard(guardOptions);
+		const results: Array<RepeatedToolCallDetection | null> = [];
+		for (let repeat = 0; repeat < 3; repeat++) {
+			for (const t of periodEight()) results.push(guard.recordTurn(t));
+		}
+		expect(results.slice(0, -1).every(result => result === null)).toBe(true);
+		expect(results.at(-1)).toEqual({
+			kind: "tool_call_cycle",
+			toolName: "read",
+			count: 3,
+			resultSummary: "read output",
+			argumentsSummary: '{"path":"src/c.ts"}',
+			period: 8,
+			cycle: [
+				'read {"path":"src/a.ts"}',
+				'grep {"path":"src","pattern":"foo"}',
+				'bash {"command":"bun test"}',
+				'read {"path":"src/b.ts"}',
+				'edit {"input":"x","path":"src/a.ts"}',
+				'bash {"command":"git diff"}',
+				'lsp {"action":"diagnostics","file":"src/a.ts"}',
+				'read {"path":"src/c.ts"}',
+			],
+		});
+	});
+
+	test("trips on a 3-turn cycle and needs a full new set of repeats to trip again", () => {
+		const guard = new ToolCallLoopGuard(guardOptions);
+		const cycle = () => [
+			step("read", { path: "a.ts" }),
+			step("bash", { command: "make" }),
+			step("grep", { pattern: "err" }),
+		];
+		const results: Array<RepeatedToolCallDetection | null> = [];
+		for (let repeat = 0; repeat < 5; repeat++) {
+			for (const t of cycle()) results.push(guard.recordTurn(t));
+		}
+		const trips = results.flatMap((result, index) => (result ? [index] : []));
+		// Turn 9 completes the third repetition; the next trip needs three more full cycles.
+		expect(trips).toEqual([8]);
+		expect(results[8]).toMatchObject({ kind: "tool_call_cycle", period: 3, count: 3, toolName: "grep" });
+		for (const t of cycle()) results.push(guard.recordTurn(t));
+		expect(results.at(-1)).toMatchObject({ kind: "tool_call_cycle", period: 3 });
+	});
+
+	test("does not trip when one turn of the cycle differs", () => {
+		const guard = new ToolCallLoopGuard(guardOptions);
+		for (let repeat = 0; repeat < 3; repeat++) {
+			const turns = periodEight();
+			// The second repetition reads a different file once: the sequence is not a strict repeat.
+			if (repeat === 1) turns[3] = step("read", { path: "src/d.ts" });
+			for (const t of turns) expect(guard.recordTurn(t)).toBeNull();
+		}
+	});
+
+	test("leaves identical consecutive turns to the threshold rule", () => {
+		const guard = new ToolCallLoopGuard({ ...guardOptions, threshold: 10 });
+		for (let index = 0; index < 9; index++) {
+			expect(guard.recordTurn(step("bash", { command: "pytest" }))).toBeNull();
+		}
+		expect(guard.recordTurn(step("bash", { command: "pytest" }))).toMatchObject({
+			kind: "repeated_tool_call",
+			count: 10,
+		});
+	});
+
+	test("skips idle exempt polls inside a cycle and resets on productive ones", () => {
+		const idleWait = () => turn([{ name: "wait", result: "Wait limit reached.", useless: true }]);
+		const cycle = () => [step("read", { path: "a.ts" }), step("bash", { command: "make" })];
+
+		const skipping = new ToolCallLoopGuard(guardOptions);
+		const results: Array<RepeatedToolCallDetection | null> = [];
+		for (let repeat = 0; repeat < 3; repeat++) {
+			for (const t of cycle()) {
+				results.push(skipping.recordTurn(t));
+				results.push(skipping.recordTurn(idleWait()));
+			}
+		}
+		expect(results.filter(result => result !== null)).toHaveLength(1);
+		expect(results.at(-2)).toMatchObject({ kind: "tool_call_cycle", period: 2 });
+
+		const resetting = new ToolCallLoopGuard(guardOptions);
+		for (let repeat = 0; repeat < 3; repeat++) {
+			for (const t of cycle()) {
+				expect(resetting.recordTurn(t)).toBeNull();
+				expect(resetting.recordTurn(step("wait", {}, "A job finished."))).toBeNull();
+			}
+		}
+	});
+
+	test("resets the cycle history after a turn without tool calls", () => {
+		const guard = new ToolCallLoopGuard(guardOptions);
+		const cycle = () => [step("read", { path: "a.ts" }), step("bash", { command: "make" })];
+		for (let repeat = 0; repeat < 3; repeat++) {
+			if (repeat === 2) expect(guard.recordTurn(turn([], "Thinking."))).toBeNull();
+			for (const t of cycle()) expect(guard.recordTurn(t)).toBeNull();
+		}
+	});
+
+	test("keeps only the newest period * repeats turns", () => {
+		const guard = new ToolCallLoopGuard({ ...guardOptions, maxCyclePeriod: 4, cycleRepeats: 2 });
+		const cycle = () => [
+			step("read", { path: "a.ts" }),
+			step("grep", { pattern: "x" }),
+			step("bash", { command: "make" }),
+			step("lsp", { action: "hover" }),
+			step("read", { path: "b.ts" }),
+		];
+		// A 5-turn cycle needs 10 turns of history; the bound keeps 8, so it never trips.
+		for (let repeat = 0; repeat < 4; repeat++) {
+			for (const t of cycle()) expect(guard.recordTurn(t)).toBeNull();
+		}
+	});
+
+	test("is off without a cycle period", () => {
+		const guard = new ToolCallLoopGuard({ threshold: 5, exemptTools: [] });
+		for (let repeat = 0; repeat < 4; repeat++) {
+			for (const t of periodEight()) expect(guard.recordTurn(t)).toBeNull();
+		}
+	});
+
+	test("reset forgets a partial cycle", () => {
+		const guard = new ToolCallLoopGuard(guardOptions);
+		const cycle = () => [step("read", { path: "a.ts" }), step("bash", { command: "make" })];
+		for (let repeat = 0; repeat < 2; repeat++) {
+			for (const t of cycle()) guard.recordTurn(t);
+		}
+		guard.reset();
+		for (const t of cycle()) expect(guard.recordTurn(t)).toBeNull();
 	});
 });

@@ -1,9 +1,18 @@
-import { beforeAll, describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it, vi } from "bun:test";
 import { type } from "@oh-my-pi/omptype";
 import type { AgentTool } from "@oh-my-pi/pi-agent-core";
+import * as compactionModule from "@oh-my-pi/pi-agent-core/compaction";
+import type { AssistantMessage, Context } from "@oh-my-pi/pi-ai";
 import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
+import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
 import { type CustomMessage, convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
-import { toolCallResponse, useSessionHarness } from "./helpers/agent-session-8";
+import {
+	assistantMessage,
+	compactionResult,
+	sonnet,
+	toolCallResponse,
+	useSessionHarness,
+} from "./helpers/agent-session-8";
 
 describe("AgentSession tool-call loop guard", () => {
 	const harness = useSessionHarness();
@@ -84,11 +93,12 @@ describe("AgentSession tool-call loop guard", () => {
 
 	it.each([
 		{ scenario: "still-running poll", result: "Still running", noop: false, redirects: 0 },
+		// The corrective re-arms the guard (compactOnRepeat), so the third poll starts a new streak.
 		{
 			scenario: "empty poll with no turn in flight",
 			result: "No turns in flight to wait for.",
 			noop: true,
-			redirects: 2,
+			redirects: 1,
 		},
 	])(
 		"exempts repeated vibe_wait calls by default unless the poll is noop (issue #15011): $scenario",
@@ -119,5 +129,123 @@ describe("AgentSession tool-call loop guard", () => {
 		expect(redirects).toHaveLength(1);
 		expect(redirects[0]!.details).toMatchObject({ kind: "unresolved_tool_call", toolName: "ed", count: 2 });
 		expect(JSON.stringify(redirects[0]!.content)).toContain("tools that do not exist");
+	});
+
+	it("redirects a multi-turn cycle and names its steps", async () => {
+		const make = toolCallResponse("bash", { command: "make" }, "tc-make");
+		const status = toolCallResponse("bash", { command: "git status" }, "tc-status");
+		const mock = createMockModel({
+			provider: "openai",
+			responses: [make, status, make, status, { content: ["Changed approach."] }],
+		});
+		const { session, settings } = harness.create({
+			mock,
+			model: mock,
+			tools: [mockTool("bash", "same output")],
+			agent: { convertToLlm },
+			settings: {
+				"todo.enabled": false,
+				"model.toolCallLoopGuard.enabled": true,
+				"model.toolCallLoopGuard.threshold": 5,
+				"model.toolCallLoopGuard.maxCyclePeriod": 8,
+				"model.toolCallLoopGuard.cycleRepeats": 2,
+				"model.toolCallLoopGuard.exemptTools": [],
+			},
+		});
+		settings.setModelRole("default", `${mock.provider}/${mock.id}`);
+
+		await session.prompt("build it");
+		await session.waitForIdle();
+
+		expect(mock.calls).toHaveLength(5);
+		const redirects = session.agent.state.messages.filter(
+			(message): message is CustomMessage =>
+				message.role === "custom" && message.customType === "tool-call-loop-redirect",
+		);
+		expect(redirects).toHaveLength(1);
+		expect(redirects[0]!.details).toMatchObject({ kind: "tool_call_cycle", period: 2, count: 2 });
+		const content = JSON.stringify(redirects[0]!.content);
+		expect(content).toContain("You are cycling");
+		expect(content).toContain('bash {\\"command\\":\\"make\\"}');
+		expect(content).toContain('bash {\\"command\\":\\"git status\\"}');
+	});
+
+	describe("after an ignored corrective", () => {
+		/** Session whose model repeats one identical call for four turns, then answers. */
+		function createLoopingSession(compactOnRepeat: boolean) {
+			const model = sonnet();
+			const contexts: Context[] = [];
+			let callCount = 0;
+			const { session, settings } = harness.create({
+				model,
+				tools: [mockTool("bash", "1263 passed, 4 skipped")],
+				agent: {
+					convertToLlm,
+					streamFn: (_model, context) => {
+						contexts.push(context);
+						const index = callCount++;
+						const toolCallTurn = index < 4;
+						const message: AssistantMessage = assistantMessage(
+							toolCallTurn
+								? [{ type: "toolCall", id: `tc-${index}`, name: "bash", arguments: { command: "pytest -q" } }]
+								: "Stopped repeating.",
+							{ stopReason: toolCallTurn ? "toolUse" : "stop" },
+						);
+						const stream = new AssistantMessageEventStream();
+						queueMicrotask(() => {
+							stream.push({ type: "start", partial: message });
+							stream.push({ type: "done", reason: toolCallTurn ? "toolUse" : "stop", message });
+						});
+						return stream;
+					},
+				},
+				settings: {
+					"compaction.enabled": true,
+					"compaction.methodOrder": ["soft"],
+					"compaction.midTurnEnabled": false,
+					"compaction.keepRecentTokens": 1,
+					"contextPromotion.enabled": false,
+					"todo.enabled": false,
+					"model.toolCallLoopGuard.enabled": true,
+					"model.toolCallLoopGuard.threshold": 2,
+					"model.toolCallLoopGuard.exemptTools": [],
+					"model.toolCallLoopGuard.compactOnRepeat": compactOnRepeat,
+				},
+			});
+			settings.setModelRole("default", `${model.provider}/${model.id}`);
+			return { session, contexts };
+		}
+
+		it("compacts the context when the loop trips again", async () => {
+			const compactSpy = vi
+				.spyOn(compactionModule, "compact")
+				.mockImplementation(async preparation => compactionResult(preparation, "LOOP-COMPACTED"));
+			const { session, contexts } = createLoopingSession(true);
+			await session.prompt("run checks");
+			await session.waitForIdle();
+
+			// Turn 2 trips and gets the corrective; turns 3-4 trip again, so the
+			// context is compacted before the fifth call instead of redirected twice.
+			expect(contexts).toHaveLength(5);
+			expect(JSON.stringify(contexts[2]!.messages)).toContain("tool_call_loop_detected");
+			expect(compactSpy).toHaveBeenCalledTimes(1);
+			expect(JSON.stringify(contexts[4]!.messages)).toContain("LOOP-COMPACTED");
+			expect(session.agent.state.messages.at(-1)).toMatchObject({ role: "assistant", stopReason: "stop" });
+		});
+
+		it("keeps redirecting without compaction when compactOnRepeat is off", async () => {
+			const compactSpy = vi.spyOn(compactionModule, "compact");
+			const { session, contexts } = createLoopingSession(false);
+			await session.prompt("run checks");
+			await session.waitForIdle();
+
+			expect(contexts).toHaveLength(5);
+			expect(compactSpy).not.toHaveBeenCalled();
+			expect(
+				session.agent.state.messages.filter(
+					message => message.role === "custom" && message.customType === "tool-call-loop-redirect",
+				),
+			).toHaveLength(3);
+		});
 	});
 });

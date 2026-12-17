@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- The tool-call loop guard catches a model cycling through the same sequence of turns (for example 8 turns of reads, greps and builds repeated over and over), not only one call repeated: `model.toolCallLoopGuard.maxCyclePeriod` (default 8) sets the longest sequence it checks and `model.toolCallLoopGuard.cycleRepeats` (default 3) how many back-to-back repetitions trip it; the corrective lists the calls of one cycle
+- When the tool-call loop guard trips again after its corrective, the session compacts the context instead of repeating the corrective (`model.toolCallLoopGuard.compactOnRepeat`, default on; needs Auto-Compact). Advisors still stop the review on a second trip
+
 ### Changed
 
 - Plan mode interviews in rounds: the agent asks what it can answer now, then follow-up `ask` forms as answers and further exploration open new load-bearing choices, until nothing open would change the plan

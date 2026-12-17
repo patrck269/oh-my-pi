@@ -3,8 +3,10 @@ import { type RepeatedToolCallDetection, ToolCallLoopGuard } from "@oh-my-pi/pi-
 import type { Settings } from "../config/settings";
 import { toolCommandCallName } from "../tools/tool-commands";
 import {
+	cfgModelToolCallLoopGuardCycleRepeats,
 	cfgModelToolCallLoopGuardEnabled,
 	cfgModelToolCallLoopGuardExemptTools,
+	cfgModelToolCallLoopGuardMaxCyclePeriod,
 	cfgModelToolCallLoopGuardThreshold,
 } from "./settings";
 
@@ -49,12 +51,20 @@ export class SettingsToolCallLoopGuard {
 			return undefined;
 		}
 		const threshold = cfgModelToolCallLoopGuardThreshold.get(settings);
+		const maxCyclePeriod = cfgModelToolCallLoopGuardMaxCyclePeriod.get(settings);
+		const cycleRepeats = cfgModelToolCallLoopGuardCycleRepeats.get(settings);
 		const exemptTools = cfgModelToolCallLoopGuardExemptTools
 			.get(settings)
 			.filter((tool): tool is string => typeof tool === "string" && tool.length > 0);
-		const settingsKey = `${threshold}:${JSON.stringify(exemptTools)}`;
+		const settingsKey = `${threshold}:${maxCyclePeriod}:${cycleRepeats}:${JSON.stringify(exemptTools)}`;
 		if (!this.#guard || this.#settingsKey !== settingsKey) {
-			this.#guard = new ToolCallLoopGuard({ threshold, exemptTools, exemptionAlias: toolCommandCallName });
+			this.#guard = new ToolCallLoopGuard({
+				threshold,
+				maxCyclePeriod,
+				cycleRepeats,
+				exemptTools,
+				exemptionAlias: toolCommandCallName,
+			});
 			this.#settingsKey = settingsKey;
 		}
 		return this.#guard;

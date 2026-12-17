@@ -11,6 +11,7 @@ import type { Settings } from "../config/settings";
 import streamingEditRecoveryTemplate from "../prompts/system/streaming-edit-recovery.md" with { type: "text" };
 import type { CustomMessage } from "./messages";
 import type { SessionManager } from "./session-manager";
+import { cfgModelToolCallLoopGuardCompactOnRepeat } from "./settings";
 import { SettingsToolCallLoopGuard } from "./settings-tool-call-loop-guard";
 import {
 	renderToolCallLoopRedirect,
@@ -49,6 +50,15 @@ export interface StreamGuardsHost {
 	promptSequence(): number;
 	emitNotice(level: "info" | "warning" | "error", message: string, source?: string): void;
 	schedulePostPromptTask(task: (signal: AbortSignal) => Promise<void>): void;
+	/**
+	 * Compacts a continuing run at this turn boundary through the session's
+	 * mid-run auto-compaction path; resolves whether history was rewritten.
+	 */
+	compactMidRun(
+		messages: AgentMessage[],
+		signal: AbortSignal | undefined,
+		context: AgentTurnEndContext | undefined,
+	): Promise<boolean>;
 }
 
 /** Guards streamed edit calls against invalid final previews. */
@@ -186,16 +196,68 @@ export class StreamingEditGuard {
 /** Detects cross-turn tool loops. */
 export class LoopGuards {
 	readonly #host: StreamGuardsHost;
-	readonly #toolCallLoopGuard = new SettingsToolCallLoopGuard();
+	// Switching the guard off also forgets an issued corrective.
+	readonly #toolCallLoopGuard = new SettingsToolCallLoopGuard(() => {
+		this.#toolCallLoopRedirectIssued = false;
+	});
+	/** A corrective went into the current context; the next trip escalates to compaction. */
+	#toolCallLoopRedirectIssued = false;
 
 	constructor(host: StreamGuardsHost) {
 		this.#host = host;
 	}
 
-	/** Records a completed turn and injects a redirect when calls repeat. */
-	recordTurn(messages: AgentMessage[], context: AgentTurnEndContext | undefined): void {
+	/** Forgets tool-call loop streaks and the issued corrective at a context boundary (compaction, new transcript). */
+	resetToolCallLoopGuard(): void {
+		this.#toolCallLoopGuard.reset();
+		this.#toolCallLoopRedirectIssued = false;
+	}
+
+	/**
+	 * Records a completed turn and injects a redirect when calls repeat. With
+	 * `compactOnRepeat`, a trip after the redirect compacts the context instead.
+	 */
+	async recordTurn(
+		messages: AgentMessage[],
+		context: AgentTurnEndContext | undefined,
+		signal?: AbortSignal,
+	): Promise<void> {
 		const detection = this.#toolCallLoopGuard.recordTurn(this.#host.settings, context);
-		if (detection) this.#injectToolCallLoopRedirect(messages, detection);
+		if (!detection || !context) return;
+		const compactOnRepeat = cfgModelToolCallLoopGuardCompactOnRepeat.get(this.#host.settings) === true;
+		if (compactOnRepeat && this.#toolCallLoopRedirectIssued) {
+			if (await this.#compactIgnoredToolCallLoop(messages, detection, signal, context)) return;
+		}
+		this.#injectToolCallLoopRedirect(messages, detection);
+		this.#toolCallLoopRedirectIssued = true;
+		// Re-arm: escalation needs the model to ignore the corrective for a full
+		// new streak or cycle, not the turn right after it.
+		if (compactOnRepeat) this.#toolCallLoopGuard.reset();
+	}
+
+	async #compactIgnoredToolCallLoop(
+		messages: AgentMessage[],
+		detection: RepeatedToolCallDetection,
+		signal: AbortSignal | undefined,
+		context: AgentTurnEndContext,
+	): Promise<boolean> {
+		logger.warn("tool-call loop continued after a redirect; compacting", {
+			kind: detection.kind,
+			toolName: detection.toolName,
+			count: detection.count,
+			period: detection.period,
+		});
+		if (!(await this.#host.compactMidRun(messages, signal, context))) {
+			logger.warn("tool-call loop compaction made no change; redirecting again", { kind: detection.kind });
+			return false;
+		}
+		this.resetToolCallLoopGuard();
+		this.#host.emitNotice(
+			"warning",
+			"The model kept looping on tool calls after a corrective; compacted the context.",
+			"loop-guard",
+		);
+		return true;
 	}
 
 	#injectToolCallLoopRedirect(messages: AgentMessage[], detection: RepeatedToolCallDetection): void {
@@ -203,6 +265,7 @@ export class LoopGuards {
 			kind: detection.kind,
 			toolName: detection.toolName,
 			count: detection.count,
+			period: detection.period,
 		});
 		const content = renderToolCallLoopRedirect(detection);
 		const details = toolCallLoopRedirectDetails(detection);

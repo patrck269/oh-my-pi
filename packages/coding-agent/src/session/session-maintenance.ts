@@ -3863,6 +3863,40 @@ export class SessionMaintenance {
 	}
 
 	/**
+	 * Compact a continuing tool-loop run now, whatever the context size: the
+	 * tool-call loop guard's escalation when the model ignored its corrective.
+	 * Same boundary and auto-compaction pass as {@link maintainContextMidRun}'s
+	 * threshold path; still needs Auto-Compact and a configured method.
+	 *
+	 * @returns whether history was rewritten.
+	 */
+	async compactMidRunNow(
+		activeMessages: AgentMessage[],
+		signal: AbortSignal | undefined,
+		context: AgentTurnEndContext | undefined,
+	): Promise<boolean> {
+		if (signal?.aborted || this.#host.isDisposed() || this.isCompacting || !context?.willContinue) return false;
+		const compactionSettings = this.#compactionSettings;
+		if (
+			!compactionSettings.enabled ||
+			(!this.#usesExperimentalContextManagement() && !hasConfiguredCompactionMethod(compactionSettings))
+		) {
+			return false;
+		}
+		if (!(await this.#host.persistTurnMessagesForMidRunCompaction(context))) return false;
+		if (signal?.aborted || this.#host.isDisposed()) return false;
+		const result = await this.runAutoCompaction("threshold", false, {
+			autoContinue: false,
+			suppressContinuation: true,
+			phase: "mid_turn",
+			detachPostCommit: true,
+		});
+		if (signal?.aborted) return false;
+		this.#replaceActiveMessages(activeMessages);
+		return result.historyRewritten === true;
+	}
+
+	/**
 	 * Compact continuing tool-loop runs before the next provider request.
 	 *
 	 * `onTurnEnd` is the safe boundary: tool results for the just-finished turn

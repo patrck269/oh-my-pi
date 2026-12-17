@@ -56,6 +56,7 @@ function createHarness() {
 		schedulePostPromptTask(task) {
 			tasks.push(task);
 		},
+		compactMidRun: async () => false,
 	});
 	return { guard, state, aborts, appended, persisted, notices, tasks, continueCount: () => continueCount };
 }

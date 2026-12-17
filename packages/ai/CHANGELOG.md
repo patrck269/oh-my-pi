@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `ToolCallLoopGuard` detects multi-turn cycles: with `maxCyclePeriod` and `cycleRepeats` set, it reports a `tool_call_cycle` (with `period` and the calls of one `cycle`) when the latest turns repeat one sequence of 2 or more turns back to back; `reset()` clears its state at a context boundary
+
 ## [19.7.0] - 2026-12-15
 
 ### Added
