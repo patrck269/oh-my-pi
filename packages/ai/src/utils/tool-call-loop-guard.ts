@@ -4,6 +4,8 @@ import type { AssistantMessage, ToolCall, ToolResultMessage } from "../types";
 const LEGACY_INTENT_FIELD = "__intent";
 const RESULT_SUMMARY_LIMIT = 200;
 const ARGUMENT_SUMMARY_LIMIT = 400;
+/** Per-call argument budget when a cycle detection lists every turn of the cycle. */
+const CYCLE_STEP_ARGUMENT_LIMIT = 120;
 const PATH_ARGUMENT_KEY =
 	/(?:^|[_-])(?:paths?|files?|filepaths?|filenames?|dirs?|directories?|cwd|urls?|uris?)(?:[_-]|$)/i;
 /** Argument keys whose changing value advances through a result set instead of repeating it. */
@@ -16,6 +18,13 @@ const PATH_LIKE_TOKEN = /[/\\]|\.[A-Za-z0-9_-]{1,8}$/;
 export interface ToolCallLoopGuardOptions {
 	readonly threshold: number;
 	readonly exemptTools: readonly string[];
+	/**
+	 * Longest turn sequence (in turns) the cycle detector looks for. Below 2,
+	 * or absent, cycle detection is off; period 1 is the consecutive rule.
+	 */
+	readonly maxCyclePeriod?: number;
+	/** Back-to-back repetitions of one turn sequence that count as a cycle (at least 2). */
+	readonly cycleRepeats?: number;
 	/** Lets transport calls inherit an exemption from their dispatched tool without exempting the transport itself. */
 	readonly exemptionAlias?: (call: ToolCall) => string | undefined;
 }
@@ -36,13 +45,25 @@ export interface ToolCallLoopTurn {
  * `repeated_tool_call`: the same calls repeated across consecutive turns.
  * `unresolved_tool_call`: consecutive turns called only tools that do not
  * exist, whatever their names or arguments; the reported call is the latest.
+ * `tool_call_cycle`: the latest turns repeat one sequence of `period` turns
+ * `count` times back to back; the reported call is from the latest turn.
  */
 export interface RepeatedToolCallDetection {
-	readonly kind: "repeated_tool_call" | "unresolved_tool_call";
+	readonly kind: "repeated_tool_call" | "unresolved_tool_call" | "tool_call_cycle";
 	readonly toolName: string;
 	readonly count: number;
 	readonly resultSummary: string;
 	readonly argumentsSummary: string;
+	/** `tool_call_cycle` only: turns in one repetition of the cycle. */
+	readonly period?: number;
+	/** `tool_call_cycle` only: one repetition, oldest turn first; each entry lists that turn's calls. */
+	readonly cycle?: readonly string[];
+}
+
+/** One counted turn in the cycle detector's history. */
+interface CycleTurn {
+	readonly hash: string;
+	readonly calls: readonly ToolCall[];
 }
 
 function canonicalizeToolCallValue(value: unknown): unknown {
@@ -124,13 +145,19 @@ function summarizeToolResult(toolResults: readonly ToolResultMessage[], toolCall
 }
 
 /**
- * Detects tool-call loops across model turns: consecutive identical calls, and
- * consecutive turns whose every call failed to resolve to a tool.
+ * Detects tool-call loops across model turns: consecutive identical calls,
+ * consecutive turns whose every call failed to resolve to a tool, and a
+ * sequence of several turns repeated back to back.
  */
 export class ToolCallLoopGuard {
 	#threshold: number;
 	#exemptTools: ReadonlySet<string>;
 	#exemptionAlias: ((call: ToolCall) => string | undefined) | undefined;
+	#maxCyclePeriod: number;
+	#cycleRepeats: number;
+	/** Turns the cycle detector keeps: the longest period times the repetitions; 0 when it is off. */
+	#cycleWindow: number;
+	#cycleHistory: CycleTurn[] = [];
 	#lastHash: string | undefined;
 	#count = 0;
 	#lastNormalizedHash: string | undefined;
@@ -142,6 +169,19 @@ export class ToolCallLoopGuard {
 		this.#threshold = Math.max(1, Math.trunc(options.threshold));
 		this.#exemptTools = new Set(options.exemptTools);
 		this.#exemptionAlias = options.exemptionAlias;
+		this.#maxCyclePeriod = Math.trunc(options.maxCyclePeriod ?? 0);
+		this.#cycleRepeats = Math.max(2, Math.trunc(options.cycleRepeats ?? 2));
+		this.#cycleWindow = this.#maxCyclePeriod >= 2 ? this.#maxCyclePeriod * this.#cycleRepeats : 0;
+	}
+
+	/** Forgets every streak and the cycle history, as at a context boundary. */
+	reset(): void {
+		this.#lastHash = undefined;
+		this.#count = 0;
+		this.#lastNormalizedHash = undefined;
+		this.#lastAssistantText = undefined;
+		this.#unresolvedCount = 0;
+		this.#cycleHistory.length = 0;
 	}
 
 	/** Applies the same exemption policy when counting turns and choosing the reported call. */
@@ -155,11 +195,7 @@ export class ToolCallLoopGuard {
 	recordTurn(turn: ToolCallLoopTurn): RepeatedToolCallDetection | null {
 		const toolCalls = turn.message.content.filter((part): part is ToolCall => part.type === "toolCall");
 		if (toolCalls.length === 0) {
-			this.#lastHash = undefined;
-			this.#count = 0;
-			this.#lastNormalizedHash = undefined;
-			this.#lastAssistantText = undefined;
-			this.#unresolvedCount = 0;
+			this.reset();
 			return null;
 		}
 		const unresolvedIds = turn.unresolvedToolCallIds;
@@ -173,17 +209,11 @@ export class ToolCallLoopGuard {
 			// nothing to wait for) is skipped, so alternating it with a repeated call
 			// cannot hide the loop. Any other exempt turn, failures included, may have
 			// changed state (finished jobs, a message, injected context), so it ends
-			// the repetition.
+			// the repetition. Both hold for cycles too.
 			const idle =
 				!turn.injectedContext &&
 				toolCalls.every(tc => turn.toolResults.find(result => result.toolCallId === tc.id)?.useless === true);
-			if (!idle) {
-				this.#lastHash = undefined;
-				this.#count = 0;
-				this.#lastNormalizedHash = undefined;
-				this.#lastAssistantText = undefined;
-				this.#unresolvedCount = 0;
-			}
+			if (!idle) this.reset();
 			return null;
 		} else {
 			this.#unresolvedCount = 0;
@@ -217,15 +247,73 @@ export class ToolCallLoopGuard {
 		this.#lastHash = turnHash;
 		this.#lastNormalizedHash = assistantText.length > 0 ? normalizedHash : undefined;
 		this.#lastAssistantText = assistantText.length > 0 ? assistantText : undefined;
+		const cyclePeriod = this.#recordCycleTurn(turnHash, toolCalls);
 
 		// The unresolved streak wins a tie: "that tool does not exist" is the
 		// corrective an identical miss needs, not "change the arguments".
 		if (this.#unresolvedCount >= this.#threshold) {
 			return this.#detection("unresolved_tool_call", toolCalls[toolCalls.length - 1]!, this.#unresolvedCount, turn);
 		}
-		if (this.#count < this.#threshold) return null;
 		const reportCall = toolCalls.find(tc => !this.#isExempt(tc)) ?? toolCalls[0]!;
-		return this.#detection("repeated_tool_call", reportCall, this.#count, turn);
+		if (this.#count >= this.#threshold) {
+			return this.#detection("repeated_tool_call", reportCall, this.#count, turn);
+		}
+		if (cyclePeriod === 0) return null;
+		// One step per turn: every call of the turn with its shortened arguments.
+		const cycle = this.#cycleHistory
+			.slice(-cyclePeriod)
+			.map(entry =>
+				entry.calls
+					.map(
+						call =>
+							`${call.name} ${summarizeText(JSON.stringify(canonicalizeToolCallValue(call.arguments)), CYCLE_STEP_ARGUMENT_LIMIT)}`,
+					)
+					.join("; "),
+			);
+		// A reported cycle must repeat in full again before it trips again.
+		this.#cycleHistory.length = 0;
+		return {
+			...this.#detection("tool_call_cycle", reportCall, this.#cycleRepeats, turn),
+			period: cyclePeriod,
+			cycle,
+		};
+	}
+
+	/**
+	 * Appends a counted turn to the bounded cycle history and returns the
+	 * shortest period (2 or more) whose last `period * cycleRepeats` turns are
+	 * back-to-back repetitions of one sequence, or 0. A sequence of identical
+	 * turns is the consecutive rule's, so it never counts as a cycle.
+	 */
+	#recordCycleTurn(hash: string, calls: readonly ToolCall[]): number {
+		const window = this.#cycleWindow;
+		if (window === 0) return 0;
+		const history = this.#cycleHistory;
+		history.push({ hash, calls });
+		if (history.length > window) history.shift();
+		const end = history.length;
+		for (let period = 2; period <= this.#maxCyclePeriod; period++) {
+			const span = period * this.#cycleRepeats;
+			if (end < span) break;
+			let repeats = true;
+			for (let index = end - span + period; index < end; index++) {
+				if (history[index]!.hash !== history[index - period]!.hash) {
+					repeats = false;
+					break;
+				}
+			}
+			if (!repeats) continue;
+			const first = history[end - period]!.hash;
+			let uniform = true;
+			for (let index = end - period + 1; index < end; index++) {
+				if (history[index]!.hash !== first) {
+					uniform = false;
+					break;
+				}
+			}
+			if (!uniform) return period;
+		}
+		return 0;
 	}
 
 	#detection(

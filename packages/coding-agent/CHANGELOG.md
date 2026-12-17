@@ -18,6 +18,8 @@
 
 ### Added
 
+- The tool-call loop guard catches a model cycling through the same sequence of turns (for example 8 turns of reads, greps and builds repeated over and over), not only one call repeated: `model.toolCallLoopGuard.maxCyclePeriod` (default 8) sets the longest sequence it checks and `model.toolCallLoopGuard.cycleRepeats` (default 3) how many back-to-back repetitions trip it; the corrective lists the calls of one cycle
+- When the tool-call loop guard trips again after its corrective, the session compacts the context instead of repeating the corrective (`model.toolCallLoopGuard.compactOnRepeat`, default on; needs Auto-Compact). Advisors still stop the review on a second trip
 - Added `--prepaint=on|off|force` to control the composer drawn before startup finishes: `off` waits for the full interface, `force` draws it even for flags that would change it
 - Todo backends can define an optional `apply`: the selected backend is asked before the model's `todo` call commits, and returning `{ block: true, reason }` refuses the call with the list unchanged ([#20355](https://github.com/can1357/oh-my-pi/pull/20355) by [@Dangerboi](https://github.com/Dangerboi))
 - `models.yml` `compat.neutralizeDeepseekSpecialTokens` turns DeepSeek chat-template token breaking on or off per model (on by default for DeepSeek-class models on chat-completions) ([#20832](https://github.com/can1357/oh-my-pi/pull/20832) by [@dany-on-demand](https://github.com/dany-on-demand))

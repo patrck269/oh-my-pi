@@ -395,6 +395,45 @@ export const cfgModelToolCallLoopGuardThreshold = register({
 	},
 });
 
+export const cfgModelToolCallLoopGuardMaxCyclePeriod = register({
+	id: "model.toolCallLoopGuard.maxCyclePeriod",
+	type: "number",
+	default: 8,
+	ui: {
+		tab: "model",
+		group: "Thinking",
+		label: "Tool-Call Loop Max Cycle Length",
+		description:
+			"Longest sequence of turns (2 or more) that counts as a tool-call cycle when it repeats back to back; below 2 turns cycle detection off",
+	},
+});
+
+export const cfgModelToolCallLoopGuardCycleRepeats = register({
+	id: "model.toolCallLoopGuard.cycleRepeats",
+	type: "number",
+	default: 3,
+	ui: {
+		tab: "model",
+		group: "Thinking",
+		label: "Tool-Call Loop Cycle Repeats",
+		description:
+			"Back-to-back repetitions of one sequence of turns required before the cycle corrective is injected (at least 2)",
+	},
+});
+
+export const cfgModelToolCallLoopGuardCompactOnRepeat = register({
+	id: "model.toolCallLoopGuard.compactOnRepeat",
+	type: "boolean",
+	default: true,
+	ui: {
+		tab: "model",
+		group: "Thinking",
+		label: "Compact On Repeated Tool-Call Loop",
+		description:
+			"When the loop guard trips again after its corrective, compact the context instead of repeating the corrective (needs Auto-Compact)",
+	},
+});
+
 export const cfgModelToolCallLoopGuardExemptTools = register({
 	id: "model.toolCallLoopGuard.exemptTools",
 	type: "array",

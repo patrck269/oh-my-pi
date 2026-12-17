@@ -1,5 +1,6 @@
 import type { RepeatedToolCallDetection } from "@oh-my-pi/pi-ai/utils/tool-call-loop-guard";
 import { prompt } from "@oh-my-pi/pi-utils";
+import toolCallCycleRedirectTemplate from "../prompts/system/tool-call-cycle-redirect.md" with { type: "text" };
 import toolCallLoopRedirectTemplate from "../prompts/system/tool-call-loop-redirect.md" with { type: "text" };
 import unresolvedToolCallLoopRedirectTemplate from "../prompts/system/unresolved-tool-call-loop-redirect.md" with { type: "text" };
 
@@ -12,6 +13,10 @@ export interface ToolCallLoopRedirectDetails {
 	count: number;
 	argumentsSummary: string;
 	resultSummary: string;
+	/** `tool_call_cycle` only: turns in one repetition. */
+	period?: number;
+	/** `tool_call_cycle` only: one repetition, oldest turn first. */
+	cycle?: readonly string[];
 }
 
 /**
@@ -23,12 +28,18 @@ export interface ToolCallLoopRedirectDetails {
  */
 export function renderToolCallLoopRedirect(detection: RepeatedToolCallDetection): string {
 	const template =
-		detection.kind === "unresolved_tool_call" ? unresolvedToolCallLoopRedirectTemplate : toolCallLoopRedirectTemplate;
+		detection.kind === "unresolved_tool_call"
+			? unresolvedToolCallLoopRedirectTemplate
+			: detection.kind === "tool_call_cycle"
+				? toolCallCycleRedirectTemplate
+				: toolCallLoopRedirectTemplate;
 	return prompt.render(template, {
 		tool_name: detection.toolName,
 		count: detection.count,
 		arguments_summary: detection.argumentsSummary,
 		result_summary: detection.resultSummary || "(no text result)",
+		period: detection.period,
+		cycle: detection.cycle,
 	});
 }
 
@@ -39,5 +50,7 @@ export function toolCallLoopRedirectDetails(detection: RepeatedToolCallDetection
 		count: detection.count,
 		argumentsSummary: detection.argumentsSummary,
 		resultSummary: detection.resultSummary,
+		period: detection.period,
+		cycle: detection.cycle,
 	};
 }

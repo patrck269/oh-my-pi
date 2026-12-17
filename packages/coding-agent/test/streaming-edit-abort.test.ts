@@ -33,6 +33,7 @@ function createGuard(
 		emitNotice() {},
 		schedulePostPromptTask() {},
 		discardAssistantTurn() {},
+		compactMidRun: async () => false,
 	});
 	return { guard, aborts };
 }

@@ -7,8 +7,10 @@ import { renderToolCallLoopRedirect } from "../session/tool-call-loop-redirect";
 import { toolCommandCallName } from "../tools/tool-commands";
 
 import {
+	cfgModelToolCallLoopGuardCycleRepeats,
 	cfgModelToolCallLoopGuardEnabled,
 	cfgModelToolCallLoopGuardExemptTools,
+	cfgModelToolCallLoopGuardMaxCyclePeriod,
 	cfgModelToolCallLoopGuardThreshold,
 } from "../session/settings";
 
@@ -103,12 +105,20 @@ export class AdvisorLoopGuard {
 			return undefined;
 		}
 		const threshold = cfgModelToolCallLoopGuardThreshold.get(this.#host.settings);
+		const maxCyclePeriod = cfgModelToolCallLoopGuardMaxCyclePeriod.get(this.#host.settings);
+		const cycleRepeats = cfgModelToolCallLoopGuardCycleRepeats.get(this.#host.settings);
 		const exemptTools = cfgModelToolCallLoopGuardExemptTools
 			.get(this.#host.settings)
 			.filter((tool): tool is string => typeof tool === "string" && tool.length > 0);
-		const settingsKey = `${threshold}:${JSON.stringify(exemptTools)}`;
+		const settingsKey = `${threshold}:${maxCyclePeriod}:${cycleRepeats}:${JSON.stringify(exemptTools)}`;
 		if (!this.#guard || this.#guardSettingsKey !== settingsKey) {
-			this.#guard = new ToolCallLoopGuard({ threshold, exemptTools, exemptionAlias: toolCommandCallName });
+			this.#guard = new ToolCallLoopGuard({
+				threshold,
+				maxCyclePeriod,
+				cycleRepeats,
+				exemptTools,
+				exemptionAlias: toolCommandCallName,
+			});
 			this.#guardSettingsKey = settingsKey;
 		}
 		return this.#guard;
